@@ -232,3 +232,4 @@ def simulate_traces(
 
     return X, ps, Xf
 
+
