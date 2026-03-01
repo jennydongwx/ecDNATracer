@@ -1,68 +1,33 @@
 import matplotlib.pylab as plt
-def simulate_traces(NC=30,NR=252,pmin=0.3,pmax=0.7,lam_noise=10,rnuc = 5,plt_val=True,
-                    hm_F = 10000,
-                    hm_T = 20000,
-                    sigma_T = 10000,
-                    sigma_F = 20000,hmin=5000):
-    X = []
-    for i in range(NC):
-        xs = get_1trace(size=NR,rnuc=rnuc)  
-        X.append(xs)
-    X = np.array(X)
-    
-    if plt_val:
-        for xs in X:
-            plt.plot(xs[:,0],xs[:,1])
-        th = np.linspace(0,2*np.pi,100)
-        plt.plot(rnuc*np.cos(th),rnuc*np.sin(th))
-        plt.axis('equal')
-    
-    
-    # Xf = []
-    # for i in np.arange(X.shape[1]):
-    #     Xf.append(np.concatenate([X[:,i],[[i]]*len(X[:,i])],axis=-1))
-    # Xf = np.concatenate(Xf)
-    
-    IT_ = np.arange(X.shape[0])[:,np.newaxis,np.newaxis]
-    IT = IT_[:,[0]*X.shape[1]]
-    IR_ = np.arange(X.shape[1])[np.newaxis,:,np.newaxis]
-    IR = IR_[[0]*X.shape[0]]
-    Xf = np.concatenate([X,IT,IR],axis=-1).reshape([-1,5])
-    
-    
-    ps = np.random.uniform(pmin,pmax,X.shape[1])
-    p = ps[Xf[:,-1].astype(int)]
-    keep = np.random.rand(len(Xf))<p
-    Xf = Xf[keep]
-    Xnoise = np.array([list(get_random_sphere(rnuc=rnuc))+[-1,iR] 
-                       for iR,inoise in enumerate(np.random.poisson(lam=lam_noise,size=X.shape[1])) for i in np.arange(inoise)])
-    Xf = np.concatenate([Xf,Xnoise],axis=0)
-    is_tr = Xf[:,-2]>=0
-    Xf = Xf[:,[0,1,2,3,3,4]]
-    Xf[is_tr,3]=hmin+np.abs(np.random.normal(hm_T,sigma_T,size=np.sum(is_tr)))
-    Xf[~is_tr,3]=hmin+np.abs(np.random.normal(hm_F,sigma_F,size=np.sum(~is_tr)))
-    if plt_val:
-        plt.figure()
-        plt.scatter(Xf[:,0],Xf[:,1],s=1)
-        th = np.linspace(0,2*np.pi,100)
-        plt.plot(rnuc*np.cos(th),rnuc*np.sin(th))
-        plt.axis('equal')
+import numpy as np
+import os
+import pandas as pd
+from tqdm import tqdm 
+#### ------------------------- ####
+#### weight helper function
+#### ------------------------- ####
+def w(x,gd=1,s1=0.085,normed=False): 
+    sigmasq = 0.025**2
+    k = (s1*s1-2*sigmasq)/1
+    ssq = 2*sigmasq+k*gd
+    xsq = x*x
+    w_= 4*np.pi*xsq/(2*np.pi*ssq)**(3/2)*np.exp(-xsq/2/ssq)
+    if normed:
+        w_ = w_/np.sum(w_)
+    return w_
 
-        R = Xf[:,-1]
-        dds = []
-        from scipy.spatial import KDTree
-        delta=1
-        for i in np.unique(R):
-            X1,X2 = Xf[R==i][:,:3],Xf[R==(i+delta)][:,:3]
-            if len(X1) and len(X2):
-                dd,ii = KDTree(X1).query(X2)
-                dds.extend(dd)
-        dds = np.array(dds)
-        #cts,vals = np.histogram(dds,bins=np.arange(0,0.5,0.01))
-        #plt.plot(vals[:-1],cts)
-        plt.figure()
-        plt.hist(dds,bins=100);
-    return X,ps,Xf
+def logw(x,gd=1,s1=0.085): 
+    sigmasq = 0.025**2
+    k = (s1*s1-2*sigmasq)/1
+    ssq = 2*sigmasq+k*gd
+    xsq = x*x
+    #w_= 4*np.pi*xsq/(2*np.pi*ssq)**(3/2)*np.exp(-xsq/2/ssq)
+    logw = np.log(4*np.pi*xsq/(2*np.pi*ssq)**(3/2))-xsq/2/ssq
+    return logw
+    
+#### ------------------------- ####
+#### graph search helper function
+#### ------------------------- ####
 
 def get_best_path(layers,Q,dic_coords,pairs,W):
     import networkx as nx
@@ -113,29 +78,6 @@ def plot_trace(Xtrace,Xf):
     #plt.plot(X[ibest,:,0],X[ibest,:,1],'.-')
     plt.plot(Xf[Xf[:,-2]==ibest,0],Xf[Xf[:,-2]==ibest,1],'k.')
     #plt.show()
-
-
-#### ------------------------- ####
-#### weight helper function
-#### ------------------------- ####
-def w(x,gd=1,s1=0.085,normed=False): 
-    sigmasq = 0.025**2
-    k = (s1*s1-2*sigmasq)/1
-    ssq = 2*sigmasq+k*gd
-    xsq = x*x
-    w_= 4*np.pi*xsq/(2*np.pi*ssq)**(3/2)*np.exp(-xsq/2/ssq)
-    if normed:
-        w_ = w_/np.sum(w_)
-    return w_
-
-def logw(x,gd=1,s1=0.085): 
-    sigmasq = 0.025**2
-    k = (s1*s1-2*sigmasq)/1
-    ssq = 2*sigmasq+k*gd
-    xsq = x*x
-    #w_= 4*np.pi*xsq/(2*np.pi*ssq)**(3/2)*np.exp(-xsq/2/ssq)
-    logw = np.log(4*np.pi*xsq/(2*np.pi*ssq)**(3/2))-xsq/2/ssq
-    return logw
 
 
 from scipy.spatial import KDTree
@@ -301,6 +243,10 @@ class Tracer():
                     pruned_traces.append(Xtrace[keep_trace])
             self.X_pruned_traces = traces_to_Xtraces(pruned_traces)
             self.fr_th_prune = fr_th_prune
+
+#### ------------------------- ####
+#### Helper functions: trace formatting
+#### ------------------------- ####   
 def traces_to_Xtraces(traces):
     """
     Converts a list of (N_i x 6) arrays into a single (N_total x 7) array.
@@ -428,6 +374,11 @@ def break_down_rough_traces(XfT, dth = 0.75, iR = None, is_circ = True):
             traces_uf_labeled[node] = new_id
     return traces_uf_labeled
 
+
+#### ------------------------- ####
+#### Run tracer
+#### ------------------------- ####
+
 def refine_multi_trace_fixed(XFC, XT, N = 5,D=0.75, th_hlow = 1, th_fr = 0.25,
                         medh = np.load(r'C:\GBM39\TK_FFBBL1_SampleA_1_27_2023__JennyTraces\medh_uRs.npz')['medh'], 
                         uRs = np.load(r'C:\GBM39\TK_FFBBL1_SampleA_1_27_2023__JennyTraces\medh_uRs.npz')['uRs'],
@@ -480,13 +431,125 @@ def refine_multi_trace_fixed(XFC, XT, N = 5,D=0.75, th_hlow = 1, th_fr = 0.25,
     tracer.get_layers(D=D, dx=0.1, NbinsH=50, is_circ=is_circ, use_H=True, iR = iR)
     
     ## get all possible trace from this
-    get_traces(tracer,fr_th=th_fr,plt_val=False) ### stops at 25% completion of the trace.
+    tracer.get_traces(fr_th=th_fr,plt_val=False) ### stops at 25% completion of the trace.
     if hasattr(tracer, "traces"): ## this is the case where first trace already < 25%
-        prune_traces(tracer, fr_th_prune= th_fr) ## this cuts the trace to only 1-252
+        tracer.prune_traces(fr_th_prune= th_fr) ## this cuts the trace to only 1-252
         return tracer.X_pruned_traces
     else:
         return None
     
+#### ------------------------- ####
+#### Remove duplicates #######
+#### ------------------------- ####  
+
+def format_distance_martix_single(Xtr, cell_id, nregs = 252, compute_mat = True):
+    '''
+    Given Xtr: list of N traces
+
+    Return:
+    - traces : N x 252 x 6 ## z_um,x_um,y_um, logH,col, cell_id
+    - mat: N x 252 x 252 ## pairwise distance between loci
+    '''
+    dic_header = {'z_um': 0, 'x_um': 1, 'y_um': 2, 'logH': 3, 'col': 4, 'R': 5, 'trace_id': 6}
+
+    Xtr = np.concatenate(Xtr)
+    # cell_id = float(os.path.basename(fl).split('-th')[0].replace('cell',''))
+    Xtr = np.concatenate([Xtr,[[cell_id]]*len(Xtr)],axis=-1)
+    trace_id = Xtr[:,dic_header['trace_id']].astype(np.uint64)
+    H_id = Xtr[:, dic_header['R']].astype(np.int64)
+    ntraces = int(np.max(trace_id))+1
+    traces = np.zeros([ntraces,nregs,6])+np.nan
+    traces[trace_id,H_id]=Xtr[:,[0,1,2,3,4, -1]] ## z_um,x_um,y_um, logH,col, cell_id
+
+    if compute_mat:
+        from scipy.spatial.distance import pdist,squareform
+        mats = [squareform(pdist(tr))for tr in traces[:,:,:3]]
+        return traces, mats
+    return traces, None
+
+def gather_distance_matrix(trace_fls, tr_type = 'Xtraces', nregs = 252,compute_mat=True):
+    '''
+    traces_all: N_traces x 252 x 6 ## z_um,x_um,y_um, logH,col, cell_id
+    
+    mats_all: N_traces x 252 x 252
+    '''
+    mats_all = []
+    traces_all = []
+    for fl in tqdm(trace_fls):
+        Xtr =np.load(fl, allow_pickle = True)[tr_type]
+        if len(Xtr) == 0:
+            continue
+        cell_id = float(os.path.basename(fl).split('-th')[0].replace('cell',''))
+        traces, mats =  format_distance_martix_single(Xtr, cell_id = cell_id, nregs = nregs, compute_mat = compute_mat)
+        traces_all.extend(traces) 
+        if compute_mat:
+            mats_all+=mats
+    traces_all = np.array(traces_all)
+    mats_all = np.array(mats_all)
+    return traces_all, mats_all
+
+def filter_overlapping_traces_per_cell(traces_tracer, th_overlap=0.0001, min_cell_size=5500, verbose=True):
+    """
+    Filters overlapping traces per cell from a 3D array of traces.
+
+    Parameters:
+    - traces_tracer: array of shape (N, 252, D), last column should contain integer cell IDs
+    - th_overlap: threshold above which traces are considered overlapping
+    - min_cell_size: skip cells with more than this many traces (assumed bad or junk)
+    - verbose: if True, prints how many traces are kept per cell
+
+    Returns:
+    - traces_f: list of arrays of filtered traces per cell
+    """
+
+    cell_id = np.nanmean(traces_tracer[:, :, -1], axis=1).astype(int)
+    ucells = np.unique(cell_id)
+    traces_f = []
+
+    def length_trace(trace):
+        return np.sum(~np.isnan(trace[:, 0]))
+
+    for cell in tqdm(ucells, desc='Filtering cells'):
+        traces_cell = traces_tracer[cell_id == cell]
+        if len(traces_cell) < min_cell_size:
+            dic_int = {}
+            for i1 in np.arange(len(traces_cell)):
+                for i2 in np.arange(i1):
+                    tr1, tr2 = traces_cell[i1], traces_cell[i2]
+                    valid_mask = ~(np.isnan(tr1[:, 0]) & np.isnan(tr2[:, 0]))
+                    if np.sum(valid_mask) > 0:
+                        fr = np.sum(np.all(tr1 == tr2, axis=-1)) / np.sum(valid_mask)
+                        dic_int[(i1, i2)] = fr
+
+            ints = np.array(list(dic_int.values()))
+            if len(ints):
+                remove = np.unique([
+                    i1 if length_trace(traces_cell[i1]) < length_trace(traces_cell[i2]) else i2
+                    for i1, i2 in dic_int
+                    if dic_int[(i1, i2)] > th_overlap
+                ])
+                keep_traces = list(np.setdiff1d(np.arange(len(traces_cell)), remove))
+
+                # Reconsider removed traces if they are low-overlap with all kept traces
+                for r in remove:
+                    all_cur_traces_int = []
+                    for ik in keep_traces:
+                        i1, i2 = max(r, ik), min(r, ik)
+                        all_cur_traces_int.append(dic_int.get((i1, i2), 0))
+                    if np.all(np.array(all_cur_traces_int) < th_overlap):
+                        keep_traces.append(r)
+
+                if verbose:
+                    print(f'Cell {cell}: {len(keep_traces)} traces kept out of {len(traces_cell)}')
+
+                traces_f.append(traces_cell[keep_traces])
+                
+    traces_ff = np.concatenate(traces_f)
+    return traces_ff
+    
+#### ------------------------- ####
+#### Tracer wrapper
+#### ------------------------- #### 
 dic_header = {'z_um': 0, 'x_um': 1, 'y_um': 2, 'logH': 3, 'col': 4, 'R': 5, 'trace_id': 6}
 def trace_cell_preEM_fixed(
     fovcell,
@@ -504,6 +567,7 @@ def trace_cell_preEM_fixed(
     min_trace_len_frac=0.25,
     NR = 252,
     iR=72, ### should be 0 indexed here
+    N_neigh = 100,
     is_circ=False,
     force=False
 ):
@@ -526,12 +590,13 @@ def trace_cell_preEM_fixed(
     # Load XfT input
     XfT = np.load(os.path.join(input_fld, f'cell{fovcell}--th_h{th_hlow}--XfT.npy'))
 
-    # Break down rough traces
+    # Break down rough trace neighborhood
     trace_uf_linear = break_down_rough_traces(XfT, dth=dth, iR=iR, is_circ=is_circ)
     pointID = np.array(list(trace_uf_linear.keys()))
     traceID = np.array(list(trace_uf_linear.values()))
 
-    # Refine traces
+    # Refinement
+    # for each trace neighborhood, search
     XTraces_multi_linear = []
     npz_data = np.load(medh_uRs_npz_path)
     medh, uRs = npz_data['medh'], npz_data['uRs']
@@ -540,7 +605,7 @@ def trace_cell_preEM_fixed(
         XTrace = XfT[pointID[traceID == trid]]
         if len(XTrace) > NR * min_trace_len_frac:
             XTraceRef = refine_multi_trace_fixed(
-                XfT, XTrace, N=100, D=dth, th_hlow=th_hlow, th_fr=th_fr,
+                XfT, XTrace, N=N_neigh, D=dth, th_hlow=th_hlow, th_fr=th_fr,
                 medh=medh, uRs=uRs, iR=iR, is_circ=is_circ
             )
             if XTraceRef is not None:
@@ -571,6 +636,3 @@ def trace_per_cell_with_trycatch(fovcell,
     except Exception as e:
         import traceback
         return (fovcell, f"error: {str(e)}\n{traceback.format_exc()}")
-    
-
-    
