@@ -1,68 +1,9 @@
-#### imported from ioMicro
-### -------------------
-### compute drift
-### -------------------
 import os
 import numpy as np
 
-
-class get_dapi_features:
-    def __init__(self,fl,save_folder,set_='',gpu=True,im_med_fl = r'D:\Carlos\Scripts\flat_field\lemon__med_col_raw3.npz',
-                psf_fl = r'D:\Carlos\Scripts\psfs\psf_647_Kiwi.npy',redo=False):
-                
-        """
-        Given a file <fl> and a save folder <save_folder> this class will load the image fl, flat field correct it, it deconvolves it using <psf_fl> and then finds the local minimum and maximum.
-        
-        This saves data in: save_folder+os.sep+fov+'--'+htag+'--dapiFeatures.npz' which contains the local maxima: Xh_plus and local minima: Xh_min 
-        """
-        htag = os.path.basename(os.path.dirname(fl))
-        fov = os.path.basename(os.path.splitext(fl)[0])
-
-        self.gpu=gpu
-        
-        self.fl,self.fl_ref='',''
-        self.im_med=None
-        self.im_med_fl=im_med_fl
-        
-        
-        self.save_fl = save_folder+os.sep+fov+'--'+htag+'--'+set_+'dapiFeatures.npz'
-        self.fl = fl
-
-        try:
-            if os.path.exists(self.save_fl):
-                dic = np.load(self.save_fl)
-                self.Xh_minus,self.Xh_plus = dic['Xh_minus'],dic['Xh_plus']
-        except:
-            redo = True
-        if not os.path.exists(self.save_fl) or redo:
-            self.psf = np.load(psf_fl,allow_pickle=True)
-            if im_med_fl is not None:
-                im_med = np.load(im_med_fl)['im']
-                #im_med = cv2.blur(im_med,(20,20))
-                self.im_med=im_med
-            self.load_im()
-            self.get_X_plus_minus()
-            np.savez(self.save_fl,Xh_plus = self.Xh_plus,Xh_minus = self.Xh_minus)
-
-    def load_im(self):
-        """
-        Load the image from file fl and apply: flat field, deconvolve, subtract local background and normalize by std
-        """
-        im = np.array(read_im(self.fl)[-1],dtype=np.float32)
-        if self.im_med_fl is not None:
-            im = im/self.im_med*np.median(self.im_med)
-        imD = full_deconv(im,s_=500,pad=100,psf=self.psf,gpu=self.gpu,
-                          parameters={'method': 'wiener', 'beta': 0.001, 'niter': 50},
-                          force=True)
-        imDn = norm_slice(imD,s=50)
-        imDn_ = imDn/np.std(imDn)
-        self.im = imDn_
-    def get_X_plus_minus(self):
-        #load dapi
-        im1 = self.im
-        self.Xh_plus = get_local_maxfast_tensor(im1,th_fit=3,delta=5,delta_fit=5)
-        self.Xh_minus = get_local_maxfast_tensor(-im1,th_fit=3,delta=5,delta_fit=5)
-        
+### -------------------
+### compute drift
+### -------------------
 def get_best_translation_pointsV2(fl,fl_ref,save_folder,mer_folder, set_,resc=5,th=4):
     
     obj = get_dapi_features(fl,save_folder,set_)
