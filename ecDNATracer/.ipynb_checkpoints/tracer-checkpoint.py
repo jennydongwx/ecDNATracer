@@ -624,13 +624,30 @@ def trace_per_cell_with_trycatch(fovcell,
                                 result_fld=r'D:\GBM39\ecDNATracer\gridSearch_tracesBB_chromabb\linear_th_h2.0-D0.75-HTrue-traces',
                                 is_circ = False,
                                 medh_uRs_npz_path=r'C:\GBM39\invirto_030125\medh_uRs_chromabb.npz',
-                                NR = 252, th_hlow = 2.0):
+                                NR = 252, th_hlow = 2.0, dth = 0.75, th_overlap = 0.0001):
     try:
+        ## run tracer
         XTraces_flat = trace_cell_preEM_fixed(
             fovcell = fovcell, 
             input_fld = input_fld, result_fld = result_fld,  medh_uRs_npz_path = medh_uRs_npz_path,
             is_circ = is_circ, NR = NR, th_hlow = th_hlow)
         print(f'cell {fovcell}: {len(XTraces_flat)} traces')
+        
+        ## cleanup
+        trace_fl = rf'{result_fld}\cell{fovcell}-th_h{th_hlow}-D{dth}-Hpos-traces.npz'
+        with np.load(trace_fl, allow_pickle=True) as data:
+            traces_tracerO, _ = gather_distance_matrix([trace_fl], tr_type = 'Xtraces',compute_mat=False)
+            if len(traces_tracerO) == 1:
+                traces_tracerOF = traces_tracerO
+            elif len(traces_tracerO) == 0:
+                return (fovcell, 'No clean up needed')
+            else:
+                traces_tracerOF = filter_overlapping_traces_per_cell(traces_tracerO, th_overlap=th_overlap, min_cell_size=10**6)
+            # Repack data into dict and add new key
+            data_dict = dict(data)
+            data_dict['Xtraces_manual_clean'] = traces_tracerOF
+            np.savez(trace_fl, **data_dict)            
+
         return (fovcell, "success")
 
     except Exception as e:
