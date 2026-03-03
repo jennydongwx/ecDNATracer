@@ -1,98 +1,3 @@
-### 
-def gather_distance_matrix(trace_fls, tr_type = 'Xtraces', nregs = 252,compute_mat=True):
-    '''
-    traces_all: N_traces x 252 x 6 ## z_um,x_um,y_um, logH,col, cell_id
-    
-    mats_all: N_traces x 252 x 252
-    '''
-    dic_header = {'z_um': 0, 'x_um': 1, 'y_um': 2, 'logH': 3, 'col': 4, 'R': 5, 'trace_id': 6}
-    mats_all = []
-    traces_all = []
-    for fl in tqdm(trace_fls):
-        Xtr =np.load(fl, allow_pickle = True)[tr_type]
-        if len(Xtr) == 0:
-            continue
-        Xtr = np.concatenate(Xtr)
-        cell_id = float(os.path.basename(fl).split('-th')[0].replace('cell',''))
-        Xtr = np.concatenate([Xtr,[[cell_id]]*len(Xtr)],axis=-1)
-        trace_id = Xtr[:,dic_header['trace_id']].astype(np.uint64)
-        H_id = Xtr[:, dic_header['R']].astype(np.int64)
-        ntraces = int(np.max(trace_id))+1
-
-        traces = np.zeros([ntraces,nregs,6])+np.nan
-        #trace_id
-        traces[trace_id,H_id]=Xtr[:,[0,1,2,3,4, -1]] ## z_um,x_um,y_um, logH,col, cell_id
-        traces_all.extend(traces) 
-        if compute_mat:
-            from scipy.spatial.distance import pdist,squareform
-            mats = [squareform(pdist(tr))for tr in traces[:,:,:3]]
-            mats_all+=mats
-    traces_all = np.array(traces_all)
-    mats_all = np.array(mats_all)
-    return traces_all, mats_all
-
-import numpy as np
-from tqdm import tqdm
-
-def filter_overlapping_traces_per_cell(traces_tracer, th_overlap=0.0001, min_cell_size=5500, verbose=True):
-    """
-    Filters overlapping traces per cell from a 3D array of traces.
-
-    Parameters:
-    - traces_tracer: array of shape (N, 252, D), last column should contain integer cell IDs
-    - th_overlap: threshold above which traces are considered overlapping
-    - min_cell_size: skip cells with more than this many traces (assumed bad or junk)
-    - verbose: if True, prints how many traces are kept per cell
-
-    Returns:
-    - traces_f: list of arrays of filtered traces per cell
-    """
-
-    cell_id = np.nanmean(traces_tracer[:, :, -1], axis=1).astype(int)
-    ucells = np.unique(cell_id)
-    traces_f = []
-
-    def length_trace(trace):
-        return np.sum(~np.isnan(trace[:, 0]))
-
-    for cell in tqdm(ucells, desc='Filtering cells'):
-        traces_cell = traces_tracer[cell_id == cell]
-        if len(traces_cell) < min_cell_size:
-            dic_int = {}
-            for i1 in np.arange(len(traces_cell)):
-                for i2 in np.arange(i1):
-                    tr1, tr2 = traces_cell[i1], traces_cell[i2]
-                    valid_mask = ~(np.isnan(tr1[:, 0]) & np.isnan(tr2[:, 0]))
-                    if np.sum(valid_mask) > 0:
-                        fr = np.sum(np.all(tr1 == tr2, axis=-1)) / np.sum(valid_mask)
-                        dic_int[(i1, i2)] = fr
-
-            ints = np.array(list(dic_int.values()))
-            if len(ints):
-                remove = np.unique([
-                    i1 if length_trace(traces_cell[i1]) < length_trace(traces_cell[i2]) else i2
-                    for i1, i2 in dic_int
-                    if dic_int[(i1, i2)] > th_overlap
-                ])
-                keep_traces = list(np.setdiff1d(np.arange(len(traces_cell)), remove))
-
-                # Reconsider removed traces if they are low-overlap with all kept traces
-                for r in remove:
-                    all_cur_traces_int = []
-                    for ik in keep_traces:
-                        i1, i2 = max(r, ik), min(r, ik)
-                        all_cur_traces_int.append(dic_int.get((i1, i2), 0))
-                    if np.all(np.array(all_cur_traces_int) < th_overlap):
-                        keep_traces.append(r)
-
-                if verbose:
-                    print(f'Cell {cell}: {len(keep_traces)} traces kept out of {len(traces_cell)}')
-
-                traces_f.append(traces_cell[keep_traces])
-                
-    traces_ff = np.concatenate(traces_f)
-    return traces_ff
-
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
@@ -837,3 +742,37 @@ def build_trace_intersections_and_save_joint(
         np.savez_compressed(save_npz_path, **to_save)
 
     return selection_dict, indices_dict, info_joint
+
+def filter_circular_traces(traces_linear, traces_all_circular, th_overlap=0.1, verbose = False):
+    """
+    Removes circular traces that overlap too much with any linear trace.
+    
+    Parameters:
+    - traces_linear: np.ndarray of shape (N1, T, D), the reference set
+    - traces_all_circular: np.ndarray of shape (N2, T, D), the set to filter
+    - th_overlap: float, threshold of overlap above which a circular trace is removed
+    
+    Returns:
+    - traces_circular: np.ndarray of shape (<=N2, T, D), post-filtered circular traces
+    """
+    def overlap_fraction(tr1, tr2):
+        valid = ~(np.isnan(tr1[:, 0]) & np.isnan(tr2[:, 0]))
+        if np.sum(valid) == 0:
+            return 0
+        return np.sum(np.all(tr1 == tr2, axis=-1)) / np.sum(valid)
+    
+    keep_indices = []
+    for i, tr_circ in enumerate(traces_all_circular):
+        is_duplicate = False
+        for tr_lin in traces_linear:
+            fr = overlap_fraction(tr_circ, tr_lin)
+            if fr > th_overlap:
+                is_duplicate = True
+                break
+        if not is_duplicate:
+            keep_indices.append(i)
+    
+    traces_circular = traces_all_circular[keep_indices]
+    if verbose:
+        print(f"Kept {len(traces_circular)} of {len(traces_all_circular)} circular traces")
+    return traces_circular

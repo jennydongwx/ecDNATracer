@@ -370,4 +370,96 @@ def get_tracer_input_points_per_cell(XF, th_h, fovcell, pix_size,
     Xfcell = np.concatenate([X,H[:,np.newaxis],Col[:,np.newaxis],R[:,np.newaxis]],axis=-1)
     return Xfcell
 
+##### ---------------
+#### anchor points
+##### ---------------
+from scipy.spatial import cKDTree
+
+def remove_close_points(XH, dth=3):
+    """
+    Remove points from XH that are within Euclidean distance dth of each other,
+    computed only on the first three columns (z, x, y). Keeps the first in each cluster.
+
+    Parameters:
+    - XH: numpy array of shape (N, D), where D >= 3 and first three columns are coordinates
+    - dth: float, minimum allowed distance between any two points
+
+    Returns:
+    - XH_filtered: numpy array of filtered points (all columns retained)
+    """
+    coords = XH[:, :3]
+    tree = cKDTree(coords)
+    N = len(coords)
+    keep = np.ones(N, dtype=bool)
+
+    for i in range(N):
+        if not keep[i]:
+            continue
+        neighbors = tree.query_ball_point(coords[i], dth)
+        for j in neighbors:
+            if j > i:
+                keep[j] = False
+
+    return XH[keep]
+    
+
+def get_bright_points_per_R(XF, iR, medh, uRs,
+                            th_hlow = 6, ## std above the min
+                            th_dd = 3, H_col = -5):
+    '''
+    return XH0_bright, XH1_bright, and Xmatch_avg (average X of colocalized points)
+    For bright spot selection, using a std approach
+    '''
+    ## brightness threshold
+
+    ths = medh[:,1]+th_hlow*medh[:,2]
+    ths_ = np.zeros(np.max(uRs)+1)
+    ths_[uRs]=ths
+    H = XF[:,H_col]
+    Rs= XF[:,-3].astype(int)
+    keeph = H>ths_[Rs]
+    XF_ = XF[keeph]
+
+    ## keep only that iR
+    XH = XF_[XF_[:, -3] == iR]
+
+    ## being more strict
+    ## per color, no points within 3 pixels can be selected twice
+    XH_ = remove_close_points(XH, dth = th_dd)
+
+    
+    return XH_
+
+
+def get_anchor_points_per_fov(ifovcell, XF_downstream, XF_del,
+                             medh, uRs, 
+                              th_hlow = 10, th_dd = 5,
+                             save_fld = r'D:\GBM39\ecDNATracer\gridSearch_tracesBB_chromabb\anchor_points-iR73_253_254', force = False):
+    
+    save_fl = os.path.join(save_fld, f'cell{int(ifovcell)}-th_h{th_hlow}-anchor_points-iR73_253_254.npz')
+    if not os.path.exists(save_fl) or force:
+
+        ## downstream
+        X253 = get_bright_points_per_R(XF_downstream, iR = 253, medh = medh, uRs = uRs,
+                              th_hlow = th_hlow, ## std above the min
+                            th_dd = th_dd) ## distance in pixel
+
+        X254 = get_bright_points_per_R(XF_downstream, iR = 254, medh = medh, uRs = uRs,
+                              th_hlow = th_hlow, ## std above the min
+                            th_dd = th_dd) ## distance in pixel
+
+        X73 = get_bright_points_per_R(XF_del, iR = 73, medh = medh, uRs = uRs,
+                              th_hlow = th_hlow, ## std above the min
+                            th_dd = th_dd) ## distance in pixel
+
+        ## save it for each cell
+        np.savez(save_fl, X253 = X253, X254 = X254, X73 = X73)
+        return X73, X253, X254
+    else:
+        X73 = np.load(save_fl)['X73']
+        X253 = np.load(save_fl)['X253']
+        X254 = np.load(save_fl)['X254']
+        return X73, X253, X254
+
+
 
